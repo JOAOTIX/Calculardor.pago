@@ -23,6 +23,16 @@ interface SemanaData {
   registros: RegistroDiario[];
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+const STORAGE_KEYS = {
+  TARIFA: 'calc_horas_tarifa_v1',
+  SEMANAS: 'calc_horas_semanas_v1',
+};
+
 const TimeInput12h = ({ value, onChange }: { value: string, onChange: (v: string) => void }) => {
   let h12 = '';
   let min = '';
@@ -112,8 +122,14 @@ const TimeInput12h = ({ value, onChange }: { value: string, onChange: (v: string
 };
 
 function App() {
-  // Configuración general
-  const [pagoPorHora, setPagoPorHora] = useState<number | ''>('');
+  // Configuración general con persistencia en localStorage
+  const [pagoPorHora, setPagoPorHora] = useState<number | ''>(() => {
+    const guardado = localStorage.getItem(STORAGE_KEYS.TARIFA);
+    return guardado !== null && guardado !== '' ? Number(guardado) : '';
+  });
+
+  // Estado para instalación PWA
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   // Estados del modal de confirmación antes de exportar
   const [mostrarModalConfirmacion, setMostrarModalConfirmacion] = useState(false);
@@ -129,11 +145,54 @@ function App() {
     { id: 7, dia: 'Domingo' },
   ]);
   
-  const [semanas, setSemanas] = useState<SemanaData[]>([
-    { id: crypto.randomUUID(), titulo: "SEMANA DEL 10-15 DE AGOSTO", registros: [{ id: crypto.randomUUID(), dia: 'Martes', horaEntrada: '', horaSalida: '' }] },
-    { id: crypto.randomUUID(), titulo: "SEMANA DEL 17-22 DE AGOSTO", registros: [] },
-    { id: crypto.randomUUID(), titulo: "SEMANA DEL 22-29 DE AGOSTO", registros: [] },
-  ]);
+  const [semanas, setSemanas] = useState<SemanaData[]>(() => {
+    try {
+      const guardado = localStorage.getItem(STORAGE_KEYS.SEMANAS);
+      if (guardado) {
+        const parsed = JSON.parse(guardado);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Si hay datos corruptos, usa los valores por defecto
+    }
+    return [
+      { id: crypto.randomUUID(), titulo: "SEMANA DEL 10-15 DE AGOSTO", registros: [{ id: crypto.randomUUID(), dia: 'Martes', horaEntrada: '', horaSalida: '' }] },
+      { id: crypto.randomUUID(), titulo: "SEMANA DEL 17-22 DE AGOSTO", registros: [] },
+      { id: crypto.randomUUID(), titulo: "SEMANA DEL 22-29 DE AGOSTO", registros: [] },
+    ];
+  });
+
+  // Guardar cambios en localStorage automáticamente
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.TARIFA, pagoPorHora === '' ? '' : String(pagoPorHora));
+  }, [pagoPorHora]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.SEMANAS, JSON.stringify(semanas));
+  }, [semanas]);
+
+  // Capturar evento de instalación PWA
+  useEffect(() => {
+    const handleBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+  }, []);
+
+  const instalarPWA = async () => {
+    if (!deferredPrompt) return;
+    await deferredPrompt.prompt();
+    const { outcome } = await deferredPrompt.userChoice;
+    if (outcome === 'accepted') {
+      setDeferredPrompt(null);
+      toast.success('¡Aplicación instalada!', {
+        style: { borderRadius: '10px', background: '#2563EB', color: '#fff', fontWeight: 'bold' },
+      });
+    }
+  };
 
   // Temporizador de 4 segundos para el botón Aceptar del modal
   useEffect(() => {
@@ -453,15 +512,30 @@ function App() {
             </svg>
             <h1 className="text-lg md:text-2xl font-black text-blue-600 tracking-tight">Calculadora</h1>
          </div>
-         <button 
-           onClick={solicitarExportacion}
-           className="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-3 md:px-4 rounded-lg shadow flex items-center gap-1 md:gap-2 text-xs md:text-sm transition-colors cursor-pointer"
-         >
-           <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 md:h-5 md:w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-           </svg>
-           Exportar
-         </button>
+
+         <div className="flex items-center gap-2">
+           {deferredPrompt && (
+             <button
+               onClick={instalarPWA}
+               className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-3 md:px-4 rounded-lg shadow flex items-center gap-1 md:gap-2 text-xs md:text-sm transition-colors cursor-pointer"
+             >
+               <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 md:h-5 md:w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+               </svg>
+               Instalar
+             </button>
+           )}
+
+           <button 
+             onClick={solicitarExportacion}
+             className="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-3 md:px-4 rounded-lg shadow flex items-center gap-1 md:gap-2 text-xs md:text-sm transition-colors cursor-pointer"
+           >
+             <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 md:h-5 md:w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+             </svg>
+             Exportar
+           </button>
+         </div>
       </div>
 
       <div className="max-w-6xl mx-auto px-4">
