@@ -1,4 +1,4 @@
-import { useState, useMemo} from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import ExcelJS from 'exceljs'
 import { saveAs } from 'file-saver'
 import toast, { Toaster } from 'react-hot-toast'
@@ -67,7 +67,11 @@ const TimeInput12h = ({ value, onChange }: { value: string, onChange: (v: string
     <div className="flex items-center bg-gray-50 border border-gray-200 rounded-lg overflow-hidden focus-within:border-blue-500 focus-within:ring-1 focus-within:ring-blue-500 h-[38px] w-full transition-all shadow-sm">
       <select 
         value={h12}
-        onChange={(e) => handleChange(e.target.value, min, ampm)}
+        onChange={(e) => {
+          const nuevaHora = e.target.value;
+          const nuevoAmpm = nuevaHora === '12' ? 'PM' : 'AM';
+          handleChange(nuevaHora, min, nuevoAmpm);
+        }}
         className="flex-1 bg-transparent h-full pl-2 pr-1 outline-none text-center font-bold text-gray-700 cursor-pointer appearance-none text-sm"
       >
         <option value="" disabled>--</option>
@@ -81,7 +85,10 @@ const TimeInput12h = ({ value, onChange }: { value: string, onChange: (v: string
       
       <select 
         value={min}
-        onChange={(e) => handleChange(h12, e.target.value, ampm)}
+        onChange={(e) => {
+          const nuevoAmpm = !h12 ? 'PM' : ampm;
+          handleChange(h12, e.target.value, nuevoAmpm);
+        }}
         className="flex-1 bg-transparent h-full pl-1 pr-2 outline-none text-center font-bold text-gray-700 cursor-pointer appearance-none text-sm"
       >
         <option value="" disabled>--</option>
@@ -108,6 +115,10 @@ function App() {
   // Configuración general
   const [pagoPorHora, setPagoPorHora] = useState<number | ''>('');
 
+  // Estados del modal de confirmación antes de exportar
+  const [mostrarModalConfirmacion, setMostrarModalConfirmacion] = useState(false);
+  const [segundosRestantes, setSegundosRestantes] = useState(4);
+
   const [dias] = useState<DiaData[]>([
     { id: 1, dia: 'Lunes' },
     { id: 2, dia: 'Martes' },
@@ -123,6 +134,17 @@ function App() {
     { id: crypto.randomUUID(), titulo: "SEMANA DEL 17-22 DE AGOSTO", registros: [] },
     { id: crypto.randomUUID(), titulo: "SEMANA DEL 22-29 DE AGOSTO", registros: [] },
   ]);
+
+  // Temporizador de 4 segundos para el botón Aceptar del modal
+  useEffect(() => {
+    if (!mostrarModalConfirmacion || segundosRestantes <= 0) return;
+
+    const timer = setTimeout(() => {
+      setSegundosRestantes((prev) => prev - 1);
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [mostrarModalConfirmacion, segundosRestantes]);
 
   const calcularHorasDecimal = (entrada: string, salida: string): number => {
     if (!entrada || !salida) return 0;
@@ -151,8 +173,8 @@ function App() {
     return `${horasStr}h ${minStr}m`;
   };
 
-  // -- FUNCIÓN: Exportar a Excel --
-  const exportarAExcel = async () => {
+  // -- PASO 1: Validar y abrir modal --
+  const solicitarExportacion = () => {
     let totalGeneralHorasDecimal = 0;
     
     semanas.forEach(semana => {
@@ -178,6 +200,23 @@ function App() {
       });
       return;
     }
+
+    setSegundosRestantes(4);
+    setMostrarModalConfirmacion(true);
+  };
+
+  // -- PASO 2: Generar y descargar Excel tras confirmar --
+  const exportarAExcel = async () => {
+    setMostrarModalConfirmacion(false);
+
+    let totalGeneralHorasDecimal = 0;
+    semanas.forEach(semana => {
+      semana.registros.forEach(reg => {
+        if (reg.dia && reg.horaEntrada && reg.horaSalida) {
+          totalGeneralHorasDecimal += calcularHorasDecimal(reg.horaEntrada, reg.horaSalida);
+        }
+      });
+    });
 
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Anahí', { views: [{ showGridLines: false }] });
@@ -415,8 +454,8 @@ function App() {
             <h1 className="text-lg md:text-2xl font-black text-blue-600 tracking-tight">Calculadora</h1>
          </div>
          <button 
-           onClick={exportarAExcel}
-           className="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-3 md:px-4 rounded-lg shadow flex items-center gap-1 md:gap-2 text-xs md:text-sm transition-colors"
+           onClick={solicitarExportacion}
+           className="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-3 md:px-4 rounded-lg shadow flex items-center gap-1 md:gap-2 text-xs md:text-sm transition-colors cursor-pointer"
          >
            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 md:h-5 md:w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -569,8 +608,53 @@ function App() {
         </div>
       </div>
 
+      {/* Modal de Confirmación AM/PM antes de Exportar */}
+      {mostrarModalConfirmacion && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100 animate-fade-in">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-11 h-11 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center flex-shrink-0">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+              </div>
+              <h3 className="text-lg font-black text-gray-800">
+                Verifica tus horarios
+              </h3>
+            </div>
+
+            <p className="text-gray-600 text-sm leading-relaxed mb-6">
+              Revisa si estás poniendo bien los <strong className="text-blue-700 font-bold">AM</strong> y <strong className="text-indigo-700 font-bold">PM</strong> de tus horas de ingreso y salida antes de generar el archivo Excel.
+            </p>
+
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setMostrarModalConfirmacion(false)}
+                className="px-4 py-2.5 rounded-xl font-bold text-sm text-gray-600 bg-gray-100 hover:bg-gray-200 transition-colors cursor-pointer"
+              >
+                Revisar
+              </button>
+
+              <button
+                type="button"
+                disabled={segundosRestantes > 0}
+                onClick={exportarAExcel}
+                className={`px-5 py-2.5 rounded-xl font-bold text-sm text-white transition-all ${
+                  segundosRestantes > 0
+                    ? 'bg-gray-400 cursor-not-allowed'
+                    : 'bg-green-600 hover:bg-green-700 shadow-md cursor-pointer'
+                }`}
+              >
+                {segundosRestantes > 0 ? `Aceptar (${segundosRestantes}s)` : 'Aceptar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Resumen Fijo (Footer) */}
-      <div className="fixed bottom-0 left-0 right-0 bg-[#0f172a] text-white p-5 shadow-[0_-15px_30px_-10px_rgba(0,0,0,0.3)] pb-safe z-50">
+      <div className="fixed bottom-0 left-0 right-0 bg-[#0f172a] text-white p-5 shadow-[0_-15px_30px_-10px_rgba(0,0,0,0.3)] pb-safe z-40">
         <div className="max-w-4xl mx-auto flex justify-between items-center">
           <div>
             <p className="text-[11px] uppercase tracking-wider text-gray-400 font-bold mb-1">Total ({semanas.length} Semanas)</p>
@@ -586,4 +670,4 @@ function App() {
   )
 }
 
-export default App
+export default App;
